@@ -1,0 +1,40 @@
+[project]
+name = "cutshot"
+version = "0.1.0"
+description = "Removes the dead time from volleyball footage and builds a DaVinci Resolve timeline."
+readme = "README.md"
+authors = [
+    { name = "Kyle Sargeant", email = "61429383+Sargeakb9348@users.noreply.github.com" }
+]
+requires-python = ">=3.13"
+dependencies = []
+
+[project.scripts]
+cutshot = "cutshot.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.13.16,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pyright[nodejs]>=1.1.414",
+    "pytest>=9.2.0",
+    "ruff>=0.17.7",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+# pycodestyle, pyflakes, import sorting, likely bugs, newer-syntax upgrades
+select = ["E", "F", "I", "B", "UP"]
+
+[tool.pyright]
+include = ["src", "tests"]
+typeCheckingMode = "standard"
+venvPath = "."
+venv = ".venv"

@@ -101,7 +101,10 @@ rallies, 70 to 80% of dead time removed, under 10 minutes of review per match.
   FFmpeg can hardware-decode H.265 on this GPU.
 - Free Resolve on Windows likely software-decodes H.265, so playback may stutter;
   proxies are the fallback.
-- Not decided yet: project layout and tooling, IDE, test framework. Ask Kyle.
+- Project setup: uv for Python, dependencies and the lock file; `src/` layout; Python 3.13;
+  pytest; ruff for lint and format; pyright in `standard` mode. IDE: PyCharm.
+- Not decided yet: how to call FFmpeg, command-line library (`argparse` is a placeholder),
+  CI. Ask Kyle.
 
 ## Later (not v1)
 
