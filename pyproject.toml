@@ -9,6 +9,7 @@ authors = [
 requires-python = ">=3.13"
 dependencies = [
     "av>=19.1.0",
+    "numpy>=2.5.5",
     "opentimelineio>=0.18.1",
 ]
 
