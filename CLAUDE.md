@@ -112,7 +112,16 @@ rallies, 70 to 80% of dead time removed, under 10 minutes of review per match.
 - **FFmpeg** for decoding, through **PyAV** (`av`), chosen over running the `ffmpeg`
   program (2026-12-17). Reason: every frame carries its own timestamp, so variable
   frame rate recordings from any camera don't drift between audio and picture. Kyle
-  also wants to learn it. Keep PyAV code in one module.
+  also wants to learn it. Keep PyAV code in one module (decided 2026-12-17):
+  - Plain functions, each opening the file itself: `probe(path)`, `video_frames(path)`,
+    `audio_blocks(path)`. No class for an open file and no start/end range arguments yet;
+    add them when a step needs to jump to a spot (for example a later AI review).
+  - Frames leave the module as our own `VideoFrame`: exact time as a `Fraction` of
+    seconds, plus a numpy array. The caller chooses size and grayscale or color. No
+    PyAV types outside this module. Needs `numpy` as a dependency.
+  - Time stays an exact `Fraction` (or integer ticks); floats are for printing only.
+  - Match audio to video by timestamp, never by counting frames or blocks; read each
+    stream's start time instead of assuming zero.
   - Before any sale: the official PyAV wheels reportedly include GPL x264/x265 (not
     verified), so an LGPL build may be needed. H.265 patent licensing needs a lawyer.
   - Not yet tested: AMD hardware decoding through PyAV, and how Resolve places cuts
