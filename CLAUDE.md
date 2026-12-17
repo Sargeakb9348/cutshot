@@ -8,10 +8,13 @@ it someday, so nothing should be tied to one camera, gym or filming habit.
 comes later; note that "Shotcut" is an existing video editor, so expect a rename
 before any sale.
 
-The full product brief is a Claude Doc:
-https://claude.ai/artifact/4X1JmdpdP1s4kdUUHqR2zw
-This file mirrors its settled parts. If the two disagree, the brief wins, and this
-file should be updated to match.
+This file is the source of truth for product and design decisions. A separate
+product brief will be written once there is a finished product.
+
+**Goal:** automate the two slowest editing jobs, cutting dead time and fixing color
+under poor gym lighting (color comes after v1), so a match is nearly ready to post
+after a quick review. Kyle is the first user, on his own league and tournament games.
+In Resolve, Kyle reviews the flags, adds titles or music, and exports.
 
 ## How to work with Kyle
 
@@ -82,8 +85,20 @@ The priority is one timeline per match with the dead time removed.
 - Default: all sets of a match joined into one timeline, with an empty gap between
   sets (~5 s, adjustable) and a marker where Kyle adds a "Set N" title in Resolve.
   One timeline per set is an optional mode.
-- Timeline format (FCPXML vs EDL plus a marker file vs others) is **not decided
-  yet**: it will be chosen by the first export test.
+- Timeline format: **OTIO** (`.otio`, written with `opentimelineio`), chosen by the
+  first export test on free Resolve 21.2.2 (2026-12-16, generated clips).
+  - Survived import: frame-exact cuts, gaps, marker colors and names, timeline markers.
+  - Clip colors do not survive, so flags are **markers at the start of the clip**
+    (full-length markers were too faint to read over the picture).
+  - Audio needs Resolve's own metadata (track `Audio Type`, clip `Channels` and
+    `Link Group ID`); without it, mono audio played in the left ear only.
+  - Real DJI file (2026-12-16, temporary NVIDIA PC): frame-exact cuts, good audio, no
+    stutter in playback.
+  - Cut positions count from the file's start timecode, not from zero. DJI writes that
+    timecode at 29.97 (half the video rate): parse it at 29.97 and double the frames.
+  - Not yet checked on the main AMD PC.
+- Measured on the Action 4 (one 1080p file, Normal color): 59.94 fps (not 60), H.265
+  10-bit, stereo audio. Read frame rate, bit depth and channels from each file.
 
 ### v1 success bar
 
@@ -111,3 +126,11 @@ rallies, 70 to 80% of dead time removed, under 10 minutes of review per match.
 Rendering inside the tool, color inside the tool (per-gym profiles), noise
 reduction, highlights mode, batch processing of a whole tournament, score
 tracking, a built-in review screen. D-Log M is on hold (no Studio noise reduction).
+Tracking players by jersey number and classifying plays (kills, aces, blocks) is
+hard and probably not worth it early.
+
+Rendering inside the tool is mainly for future customers who don't own an editor;
+the detection engine stays the same and only the last step changes.
+
+Open question: what else gets added in Resolve after cutting (music, score
+overlays), and should the tool eventually do any of it?
