@@ -1,0 +1,23 @@
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+build/
+dist/
+
+# Tool caches
+.pytest_cache/
+.ruff_cache/
+
+# PyCharm
+.idea/
+
+# Footage is large and private; never commit it
+*.mp4
+*.mov
+*.mkv
+*.lrf
+*.MP4
+*.MOV
+*.MKV
+*.LRF
