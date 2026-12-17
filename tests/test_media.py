@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from cutshot.media import MediaError, probe
+from cutshot.media import MediaError, probe, video_frames
 from tests.clips import ClipSpec, encoder_available, make_clip
 
 # Each case is a camera that is not Kyle's, plus Kyle's own. Every test below runs once per case.
@@ -25,7 +25,17 @@ SPECS = [
         audio_channels=2,
         start=Fraction(3, 2),
         suffix=".mkv",
+        time_tolerance=Fraction(1, 1000),
     ),
+    ClipSpec(
+        "variable_frame_rate_30fps",
+        "libx264",
+        "yuv420p",
+        Fraction(30),
+        seconds=3,
+        thin_between=(Fraction(1), Fraction(2)),
+    ),
+    ClipSpec("portrait_180x320", "libx264", "yuv420p", Fraction(30), width=180, height=320),
 ]
 
 
@@ -70,7 +80,7 @@ def test_probe_reads_audio_facts_or_reports_none(clip: tuple[ClipSpec, Path]) ->
 
 
 def test_probe_keeps_video_and_audio_start_separate(tmp_path: Path) -> None:
-    spec = SPECS[-1]
+    spec = next(s for s in SPECS if s.name == "starts_at_1_5s")
     path = tmp_path / "shifted.mkv"
     make_clip(spec, path)
 
@@ -92,3 +102,88 @@ def test_probe_raises_media_error_for_a_file_that_is_not_video(tmp_path: Path) -
 
     with pytest.raises(MediaError):
         probe(path)
+
+
+def test_video_frames_come_back_with_their_exact_times(clip: tuple[ClipSpec, Path]) -> None:
+    spec, path = clip
+
+    frames = list(video_frames(path))
+
+    assert len(frames) == len(spec.frame_times())
+    for frame, expected in zip(frames, spec.frame_times(), strict=True):
+        assert abs(frame.time - expected) <= spec.time_tolerance
+
+
+def test_variable_frame_rate_leaves_a_gap_in_the_times(tmp_path: Path) -> None:
+    spec = next(s for s in SPECS if s.thin_between)
+    path = tmp_path / "vfr.mp4"
+    make_clip(spec, path)
+
+    times = [frame.time for frame in video_frames(path)]
+
+    steps = {later - earlier for earlier, later in zip(times, times[1:], strict=False)}
+    assert steps == {1 / spec.fps, 2 / spec.fps}  # normal frames and the slow stretch
+    # Guessing a time from the frame number would be wrong after the slow stretch.
+    assert times[-1] != (len(times) - 1) / spec.fps
+
+
+@pytest.mark.parametrize("color", [False, True])
+def test_width_shrinks_the_picture_and_keeps_its_proportions(
+    clip: tuple[ClipSpec, Path], color: bool
+) -> None:
+    spec, path = clip
+
+    frame = next(video_frames(path, width=90, color=color))
+
+    expected_height = round(spec.height * 90 / spec.width)
+    expected = (expected_height, 90, 3) if color else (expected_height, 90)
+    assert frame.pixels.shape == expected
+    assert frame.pixels.dtype == "uint8"
+
+
+def test_no_width_keeps_the_file_size_and_a_big_width_never_enlarges(
+    clip: tuple[ClipSpec, Path],
+) -> None:
+    spec, path = clip
+
+    native = next(video_frames(path))
+    capped = next(video_frames(path, width=spec.width * 4))
+
+    assert native.pixels.shape == (spec.height, spec.width)
+    assert capped.pixels.shape == (spec.height, spec.width)
+
+
+def test_color_frames_hold_the_picture_that_was_written(clip: tuple[ClipSpec, Path]) -> None:
+    spec, path = clip
+
+    frames = list(video_frames(path, width=32, color=True))
+
+    # The test clips make the red channel rise by 8 per frame, so check the first few frames.
+    for number, frame in list(zip(spec.frame_numbers(), frames, strict=True))[:20]:
+        assert abs(float(frame.pixels[:, :, 0].mean()) - number * 8) < 16
+
+
+def test_frame_pixels_are_read_only(clip: tuple[ClipSpec, Path]) -> None:
+    _, path = clip
+
+    frame = next(video_frames(path, width=32))
+
+    with pytest.raises(ValueError, match="read-only"):
+        frame.pixels[0, 0] = 1
+
+
+def test_video_frames_raises_for_missing_or_unreadable_files(tmp_path: Path) -> None:
+    notes = tmp_path / "notes.mp4"
+    notes.write_text("this is not a video")
+
+    with pytest.raises(FileNotFoundError):
+        list(video_frames(tmp_path / "nothing.mp4"))
+    with pytest.raises(MediaError):
+        list(video_frames(notes))
+
+
+def test_video_frames_rejects_a_width_below_one(clip: tuple[ClipSpec, Path]) -> None:
+    _, path = clip
+
+    with pytest.raises(ValueError, match="width"):
+        list(video_frames(path, width=0))

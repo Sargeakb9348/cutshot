@@ -4,15 +4,19 @@ Nothing here may assume a particular camera: every fact about a file is read fro
 Time is always an exact `Fraction` of seconds, never a float.
 """
 
+from collections.abc import Iterator
 from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
 
 import av
+import numpy as np
 from av.container import InputContainer
 from av.error import FFmpegError
 from av.rational import AVRational
 from av.stream import Disposition
+from av.video.reformatter import Interpolation
+from numpy.typing import NDArray
 
 
 class MediaError(Exception):
@@ -42,6 +46,17 @@ class VideoInfo:
     """Seconds, or None if the file does not say."""
     audio: AudioInfo | None
     """The default audio track, or None if the file has no sound."""
+
+
+# eq=False because numpy arrays cannot be compared with == to get one yes/no answer (it
+# compares every pixel), so the generated equals() would fail. Frames compare by identity.
+@dataclass(frozen=True, eq=False)
+class VideoFrame:
+    time: Fraction
+    """When the frame is shown, in exact seconds from the start of the file."""
+    pixels: NDArray[np.uint8]
+    """Height x width for grayscale, or height x width x 3 (red, green, blue) for color.
+    Always 8-bit, even when the file is 10-bit. Read-only."""
 
 
 def probe(path: str | Path) -> VideoInfo:
@@ -124,3 +139,56 @@ def _rate(value: AVRational) -> Fraction | None:
     if value.num <= 0 or value.den <= 0:
         return None
     return Fraction(value.num, value.den)
+
+
+def video_frames(
+    path: str | Path, *, width: int | None = None, color: bool = False
+) -> Iterator[VideoFrame]:
+    """Yield every frame of the main video track, in display order, with its exact time.
+
+    `width` shrinks the picture to that many pixels wide, keeping its proportions; it never
+    enlarges, and None keeps the file's own size. `color=False` gives grayscale, which is
+    what motion analysis needs. Color uses PyAV's default conversion, not yet checked
+    against HD footage.
+
+    This is a generator: nothing is opened or checked until you start looping, so a missing
+    file raises FileNotFoundError at the first step, not at the call. The file is closed when
+    the loop finishes or the generator is discarded.
+
+    Raises ValueError for a width below 1, and MediaError for an unreadable file, a file
+    with no video track, or a frame that has no timestamp.
+    """
+    if width is not None and width < 1:
+        raise ValueError(f"width must be at least 1, got {width}")
+    try:
+        with av.open(str(path)) as container:
+            video = _main_video_stream(container, path)
+            video.cctx.thread_type = "AUTO"  # decode on several CPU cores
+            size = _scaled_size(video.cctx.width, video.cctx.height, width)
+            pixel_format = "rgb24" if color else "gray"
+            # "yield" hands out one frame and pauses here until the caller asks for the next,
+            # like a Java Iterator, so a whole video is never held in memory.
+            for frame in container.decode(video):
+                time = _seconds(frame.pts, frame.time_base)
+                if time is None:
+                    raise MediaError(f"A frame in {path} has no timestamp")
+                picture = frame.reformat(
+                    width=size[0],
+                    height=size[1],
+                    format=pixel_format,
+                    interpolation=Interpolation.AREA,  # averages pixels: less noise than skipping
+                )
+                pixels = picture.to_ndarray().astype(np.uint8, copy=False)  # gray/rgb24 are 8-bit
+                pixels.flags.writeable = False
+                yield VideoFrame(time=time, pixels=pixels)
+    except FileNotFoundError:
+        raise
+    except FFmpegError as error:
+        raise MediaError(f"Cannot read {path}: {error}") from error
+
+
+def _scaled_size(source_width: int, source_height: int, width: int | None) -> tuple[int, int]:
+    """The (width, height) to shrink to, keeping proportions and never enlarging."""
+    if width is None or width >= source_width:
+        return source_width, source_height
+    return width, max(1, round(source_height * width / source_width))

@@ -25,8 +25,26 @@ class ClipSpec:
     start: Fraction = Fraction(0)  # seconds the first frame and sound are shifted by
     suffix: str = ".mp4"
     seconds: int = 1
+    # How far a stored time may differ from the ideal one. Zero for most formats; Matroska
+    # stores whole milliseconds, so it cannot hold a time like 1/30 s exactly.
+    time_tolerance: Fraction = Fraction(0)
     width: int = 320
     height: int = 240
+    # A (from, to) window in seconds in which every other frame is left out, which makes the
+    # clip variable frame rate: frame times stop being evenly spaced.
+    thin_between: tuple[Fraction, Fraction] | None = None
+
+    def frame_numbers(self) -> list[int]:
+        """Which frames of the full-rate sequence were actually written, counted from 0."""
+        total = round(self.seconds * self.fps)
+        if self.thin_between is None:
+            return list(range(total))
+        first, last = (round(t * self.fps) for t in self.thin_between)
+        return [n for n in range(total) if not (first <= n < last and n % 2)]
+
+    def frame_times(self) -> list[Fraction]:
+        """The exact time of each written frame, in seconds from the start of the file."""
+        return [self.start + n / self.fps for n in self.frame_numbers()]
 
 
 def encoder_available(codec: str) -> bool:
@@ -61,8 +79,8 @@ def _write_video(container: OutputContainer, stream: av.VideoStream, spec: ClipS
     tick = 1 / spec.fps  # one frame, as an exact Fraction of a second
     first = round(spec.start * spec.fps)  # the shift, counted in frames
     picture = np.zeros((spec.height, spec.width, 3), dtype=np.uint8)
-    for index in range(round(spec.seconds * spec.fps)):
-        picture[:, :, 0] = index % 256  # a changing picture, so frames are not all identical
+    for index in spec.frame_numbers():
+        picture[:, :, 0] = index * 8 % 256  # red rises with the frame number
         frame = av.VideoFrame.from_ndarray(picture, format="rgb24")
         frame.pts = first + index
         frame.time_base = tick
