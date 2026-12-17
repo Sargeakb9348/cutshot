@@ -82,8 +82,20 @@ The priority is one timeline per match with the dead time removed.
 - Default: all sets of a match joined into one timeline, with an empty gap between
   sets (~5 s, adjustable) and a marker where Kyle adds a "Set N" title in Resolve.
   One timeline per set is an optional mode.
-- Timeline format (FCPXML vs EDL plus a marker file vs others) is **not decided
-  yet**: it will be chosen by the first export test.
+- Timeline format: **OTIO** (`.otio`, written with `opentimelineio`), chosen by the
+  first export test on free Resolve 21.2.2 (2026-12-16, generated clips).
+  - Survived import: frame-exact cuts, gaps, marker colors and names, timeline markers.
+  - Clip colors do not survive, so flags are **markers at the start of the clip**
+    (full-length markers were too faint to read over the picture).
+  - Audio needs Resolve's own metadata (track `Audio Type`, clip `Channels` and
+    `Link Group ID`); without it, mono audio played in the left ear only.
+  - Real DJI file (2026-12-16, temporary NVIDIA PC): frame-exact cuts, good audio, no
+    stutter in playback.
+  - Cut positions count from the file's start timecode, not from zero. DJI writes that
+    timecode at 29.97 (half the video rate): parse it at 29.97 and double the frames.
+  - Not yet checked on the main AMD PC.
+- Measured on the Action 4 (one 1080p file, Normal color): 59.94 fps (not 60), H.265
+  10-bit, stereo audio. Read frame rate, bit depth and channels from each file.
 
 ### v1 success bar
 
