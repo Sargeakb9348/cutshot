@@ -8,10 +8,13 @@ it someday, so nothing should be tied to one camera, gym or filming habit.
 comes later; note that "Shotcut" is an existing video editor, so expect a rename
 before any sale.
 
-The full product brief is a Claude Doc:
-https://claude.ai/artifact/4X1JmdpdP1s4kdUUHqR2zw
-This file mirrors its settled parts. If the two disagree, the brief wins, and this
-file should be updated to match.
+This file is the source of truth for product and design decisions. A separate
+product brief will be written once there is a finished product.
+
+**Goal:** automate the two slowest editing jobs, cutting dead time and fixing color
+under poor gym lighting (color comes after v1), so a match is nearly ready to post
+after a quick review. Kyle is the first user, on his own league and tournament games.
+In Resolve, Kyle reviews the flags, adds titles or music, and exports.
 
 ## How to work with Kyle
 
@@ -123,3 +126,11 @@ rallies, 70 to 80% of dead time removed, under 10 minutes of review per match.
 Rendering inside the tool, color inside the tool (per-gym profiles), noise
 reduction, highlights mode, batch processing of a whole tournament, score
 tracking, a built-in review screen. D-Log M is on hold (no Studio noise reduction).
+Tracking players by jersey number and classifying plays (kills, aces, blocks) is
+hard and probably not worth it early.
+
+Rendering inside the tool is mainly for future customers who don't own an editor;
+the detection engine stays the same and only the last step changes.
+
+Open question: what else gets added in Resolve after cutting (music, score
+overlays), and should the tool eventually do any of it?
