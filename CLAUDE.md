@@ -38,13 +38,21 @@ In Resolve, Kyle reviews the flags, adds titles or music, and exports.
    only where the simple approach fails.
 4. **Runs locally.** No cloud, no uploads, nothing that breaks when an outside
    service changes.
-5. **Not tied to one setup.** Any angle, any gym, settings adjustable.
+5. **Not tied to one setup.** Any angle, any gym, settings adjustable. Kyle's own setup
+   is the first test case, not the target. Never assume a camera, frame rate,
+   resolution, codec, bit depth, audio track, GPU or filming habit; read what is needed
+   from each file, and make the rest a setting.
 
 ## Footage
 
-- Camera: DJI Osmo Action 4 on a tripod. Weak in low light (grainy, dim).
+This section describes **Kyle's** footage, the first test case. Other people's will
+differ, so none of it is a requirement the tool may rely on.
+
+- Kyle's camera: DJI Osmo Action 4 on a tripod. Weak in low light (grainy, dim).
 - One file per set; a tournament can be 9 to 12 sets. Order files by creation time.
-- Usually 1080p60, sometimes higher resolution, never below 60 fps. H.265 is likely.
+- Kyle's files are usually 1080p at about 60 fps (sometimes higher resolution), H.265.
+  Other people's may use any codec, resolution or frame rate (including variable frame
+  rate) and may have no audio.
 - Position: usually behind the baseline, sometimes at an angle. The camera moves to
   Kyle's side each set, so treat every file as a new camera position. Detection
   must not depend on one angle or on finding court lines.
@@ -56,6 +64,11 @@ In Resolve, Kyle reviews the flags, adds titles or music, and exports.
 ## Version 1 scope
 
 The priority is one timeline per match with the dead time removed.
+
+Scope rule: v1's **code** must not hard-code Kyle's setup (cheap to do now, costly to
+retrofit). v1's **testing and claims** are limited to what we can check: Kyle's footage
+plus generated clips that vary camera properties. Other cameras are added as sample
+footage becomes available.
 
 - **Import and organize:** order set files by creation time; suggest match
   grouping from gaps between recordings, Kyle confirms.
@@ -96,6 +109,8 @@ The priority is one timeline per match with the dead time removed.
     stutter in playback.
   - Cut positions count from the file's start timecode, not from zero. DJI writes that
     timecode at 29.97 (half the video rate): parse it at 29.97 and double the frames.
+    Work out how to detect this from the file, not by camera brand; other cameras are
+    untested.
   - Not yet checked on the main AMD PC.
 - Measured on the Action 4 (one 1080p file, Normal color): 59.94 fps (not 60), H.265
   10-bit, stereo audio. Read frame rate, bit depth and channels from each file.
@@ -127,9 +142,16 @@ rallies, 70 to 80% of dead time removed, under 10 minutes of review per match.
   - Not yet tested: AMD hardware decoding through PyAV, and how Resolve places cuts
     in a variable frame rate file.
 - The desktop UI language (Python or Java) is decided later, once detection works.
-- Kyle's machine: Windows, AMD Ryzen CPU, AMD Radeon RX 9070 XT GPU, ~32 GB RAM.
+- Kyle's machine (an example, not a requirement): Windows, AMD Ryzen CPU, AMD Radeon RX 9070 XT GPU, ~32 GB RAM.
   AMD GPU means **no CUDA**: for any later AI, plan on ONNX Runtime with DirectML.
   FFmpeg can hardware-decode H.265 on this GPU.
+- Decode on the CPU by default so it works on any machine; GPU decoding is an optional
+  speedup with a fallback. Any later AI should run on whatever GPU the user has (ONNX
+  Runtime with DirectML covers AMD, NVIDIA and Intel on Windows).
+- v1 targets Windows and free Resolve; avoid Windows-only code where it is easy to.
+- Tests build their clips with PyAV inside the test: no system `ffmpeg`, no real
+  footage. They run over clips that vary codec, bit depth, frame rate, audio layout and
+  start time, and a case skips cleanly if the PyAV build lacks its encoder.
 - Free Resolve on Windows likely software-decodes H.265, so playback may stutter;
   proxies are the fallback.
 - Project setup: uv for Python, dependencies and the lock file; `src/` layout; Python 3.13;
