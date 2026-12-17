@@ -13,7 +13,7 @@ product brief will be written once there is a finished product.
 
 **Goal:** automate the two slowest editing jobs, cutting dead time and fixing color
 under poor gym lighting (color comes after v1), so a match is nearly ready to post
-after a quick review. Kyle is the first user, on his own league and tournament games.
+after a quick review. Kyle is the first user, on Kyle's own league and tournament games.
 In Resolve, Kyle reviews the flags, adds titles or music, and exports.
 
 ## How to work with Kyle
@@ -109,7 +109,14 @@ rallies, 70 to 80% of dead time removed, under 10 minutes of review per match.
 
 - **Python** for v1, command line first (no UI yet). Chosen partly for its video,
   audio and AI libraries.
-- **FFmpeg** for decoding.
+- **FFmpeg** for decoding, through **PyAV** (`av`), chosen over running the `ffmpeg`
+  program (2026-12-17). Reason: every frame carries its own timestamp, so variable
+  frame rate recordings from any camera don't drift between audio and picture. Kyle
+  also wants to learn it. Keep PyAV code in one module.
+  - Before any sale: the official PyAV wheels reportedly include GPL x264/x265 (not
+    verified), so an LGPL build may be needed. H.265 patent licensing needs a lawyer.
+  - Not yet tested: AMD hardware decoding through PyAV, and how Resolve places cuts
+    in a variable frame rate file.
 - The desktop UI language (Python or Java) is decided later, once detection works.
 - Kyle's machine: Windows, AMD Ryzen CPU, AMD Radeon RX 9070 XT GPU, ~32 GB RAM.
   AMD GPU means **no CUDA**: for any later AI, plan on ONNX Runtime with DirectML.
@@ -118,7 +125,7 @@ rallies, 70 to 80% of dead time removed, under 10 minutes of review per match.
   proxies are the fallback.
 - Project setup: uv for Python, dependencies and the lock file; `src/` layout; Python 3.13;
   pytest; ruff for lint and format; pyright in `standard` mode. IDE: PyCharm.
-- Not decided yet: how to call FFmpeg, command-line library (`argparse` is a placeholder),
+- Not decided yet: command-line library (`argparse` is a placeholder),
   CI. Ask Kyle.
 
 ## Later (not v1)
