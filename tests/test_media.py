@@ -39,13 +39,23 @@ SPECS = [
         thin_between=(Fraction(1), Fraction(2)),
     ),
     ClipSpec("portrait_180x320", "libx264", "yuv420p", Fraction(30), width=180, height=320),
+    ClipSpec(
+        "stereo_44_1khz_audio",
+        "libx264",
+        "yuv420p",
+        Fraction(30),
+        audio_channels=2,
+        sample_rate=44100,
+    ),
 ]
+# Split by whether the clip has sound, so a test that needs sound never has to skip itself.
+# A skip in this file therefore always means "this PyAV build cannot write that codec".
+WITH_AUDIO = [spec for spec in SPECS if spec.audio_channels]
+NO_AUDIO = [spec for spec in SPECS if not spec.audio_channels]
 
 
-@pytest.fixture(params=[pytest.param(spec, id=spec.name) for spec in SPECS])
-def clip(request: pytest.FixtureRequest, tmp_path: Path) -> tuple[ClipSpec, Path]:
-    """Builds one clip per case. A case is skipped if this PyAV build cannot write its codec."""
-    spec: ClipSpec = request.param
+def _build_clip(spec: ClipSpec, tmp_path: Path) -> tuple[ClipSpec, Path]:
+    """Writes one clip. Skips the test if this PyAV build cannot write its codec."""
     if not encoder_available(spec.video_codec):
         pytest.skip(f"this PyAV build has no {spec.video_codec} encoder")
     # The folder name has a space and an accented letter, as real paths often do.
@@ -54,6 +64,26 @@ def clip(request: pytest.FixtureRequest, tmp_path: Path) -> tuple[ClipSpec, Path
     path = folder / f"{spec.name}{spec.suffix}"
     make_clip(spec, path)
     return spec, path
+
+
+# Three fixtures, one per list of cases. A test asks for one by naming it as a parameter, and
+# pytest runs the test once per case, like a JUnit parameterized test.
+@pytest.fixture(params=[pytest.param(spec, id=spec.name) for spec in SPECS])
+def clip(request: pytest.FixtureRequest, tmp_path: Path) -> tuple[ClipSpec, Path]:
+    """Every case: with and without sound."""
+    return _build_clip(request.param, tmp_path)
+
+
+@pytest.fixture(params=[pytest.param(spec, id=spec.name) for spec in WITH_AUDIO])
+def audio_clip(request: pytest.FixtureRequest, tmp_path: Path) -> tuple[ClipSpec, Path]:
+    """Only the cases that have an audio track."""
+    return _build_clip(request.param, tmp_path)
+
+
+@pytest.fixture(params=[pytest.param(spec, id=spec.name) for spec in NO_AUDIO])
+def silent_clip(request: pytest.FixtureRequest, tmp_path: Path) -> tuple[ClipSpec, Path]:
+    """Only the cases that have no audio track."""
+    return _build_clip(request.param, tmp_path)
 
 
 def test_probe_reads_video_facts_from_the_file(clip: tuple[ClipSpec, Path]) -> None:
@@ -69,17 +99,22 @@ def test_probe_reads_video_facts_from_the_file(clip: tuple[ClipSpec, Path]) -> N
     assert abs(info.duration - (spec.seconds + spec.start)) < Fraction(1, 10)
 
 
-def test_probe_reads_audio_facts_or_reports_none(clip: tuple[ClipSpec, Path]) -> None:
-    spec, path = clip
+def test_probe_reads_audio_facts(audio_clip: tuple[ClipSpec, Path]) -> None:
+    spec, path = audio_clip
 
     audio = probe(path).audio
 
-    if spec.audio_channels == 0:
-        assert audio is None
-    else:
-        assert audio is not None
-        assert audio.channels == spec.audio_channels
-        assert audio.sample_rate == 48000
+    assert audio is not None
+    assert audio.channels == spec.audio_channels
+    assert audio.sample_rate == spec.sample_rate
+
+
+def test_probe_reports_no_audio_when_the_file_has_none(
+    silent_clip: tuple[ClipSpec, Path],
+) -> None:
+    _, path = silent_clip
+
+    assert probe(path).audio is None
 
 
 def test_probe_keeps_video_and_audio_start_separate(tmp_path: Path) -> None:
@@ -268,41 +303,48 @@ def test_video_frames_rejects_a_width_below_one(clip: tuple[ClipSpec, Path]) -> 
         list(video_frames(path, width=0))
 
 
-def test_audio_blocks_are_mono_float_and_cover_the_whole_track(clip: tuple[ClipSpec, Path]) -> None:
-    spec, path = clip
+def test_audio_blocks_are_mono_float_and_cover_the_whole_track(
+    audio_clip: tuple[ClipSpec, Path],
+) -> None:
+    spec, path = audio_clip
 
     blocks = list(audio_blocks(path))
 
-    if spec.audio_channels == 0:
-        assert blocks == []
-        return
     assert all(b.samples.ndim == 1 and b.samples.dtype == "float32" for b in blocks)
     total = sum(len(b.samples) for b in blocks)
     # AAC adds a little silence at the start and end, so only require it to be close.
-    assert abs(total - spec.seconds * 48000) < 4096
+    assert abs(total - spec.seconds * spec.sample_rate) < 4096
     # Lossy codecs can overshoot full scale slightly; the samples are not clipped.
     assert 0.5 < max(float(abs(b.samples).max()) for b in blocks) < 1.2
 
 
-def test_audio_block_times_follow_the_timestamps_and_line_up_end_to_end(
-    clip: tuple[ClipSpec, Path],
+def test_audio_blocks_yield_nothing_when_the_file_has_no_audio(
+    silent_clip: tuple[ClipSpec, Path],
 ) -> None:
-    spec, path = clip
-    if spec.audio_channels == 0:
-        pytest.skip("no audio in this clip")
+    _, path = silent_clip
+
+    assert list(audio_blocks(path)) == []
+
+
+def test_audio_block_times_follow_the_timestamps_and_line_up_end_to_end(
+    audio_clip: tuple[ClipSpec, Path],
+) -> None:
+    spec, path = audio_clip
+    audio = probe(path).audio
+    assert audio is not None  # also tells pyright it is not None
 
     blocks = list(audio_blocks(path))
 
-    assert abs(blocks[0].time - probe(path).audio.start) <= spec.time_tolerance  # type: ignore[union-attr]
+    assert abs(blocks[0].time - audio.start) <= spec.time_tolerance
     for earlier, later in zip(blocks, blocks[1:], strict=False):
-        end = earlier.time + Fraction(len(earlier.samples), 48000)
+        end = earlier.time + Fraction(len(earlier.samples), spec.sample_rate)
         assert abs(later.time - end) <= spec.time_tolerance
 
 
-def test_audio_blocks_keep_every_channel_when_mono_is_off(clip: tuple[ClipSpec, Path]) -> None:
-    spec, path = clip
-    if spec.audio_channels == 0:
-        pytest.skip("no audio in this clip")
+def test_audio_blocks_keep_every_channel_when_mono_is_off(
+    audio_clip: tuple[ClipSpec, Path],
+) -> None:
+    spec, path = audio_clip
 
     block = next(audio_blocks(path, mono=False))
 
@@ -310,10 +352,8 @@ def test_audio_blocks_keep_every_channel_when_mono_is_off(clip: tuple[ClipSpec, 
     assert block.samples.ndim == 2
 
 
-def test_audio_block_samples_are_read_only(clip: tuple[ClipSpec, Path]) -> None:
-    spec, path = clip
-    if spec.audio_channels == 0:
-        pytest.skip("no audio in this clip")
+def test_audio_block_samples_are_read_only(audio_clip: tuple[ClipSpec, Path]) -> None:
+    _, path = audio_clip
 
     block = next(audio_blocks(path))
 
