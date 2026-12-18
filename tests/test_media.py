@@ -1,3 +1,4 @@
+import inspect
 from collections.abc import Callable, Generator
 from fractions import Fraction
 from pathlib import Path
@@ -48,7 +49,8 @@ SPECS = [
     ClipSpec("portrait_180x320", "libx264", "yuv420p", Fraction(30), width=180, height=320),
     ClipSpec("hevc_12bit", "libx265", "yuv420p12le", Fraction(30)),
     ClipSpec("aac_5_1_surround", "libx264", "yuv420p", Fraction(30), audio_channels=6),
-    # Sound that starts 2 s after the first picture, as some cameras and editors produce.
+    # Sound that starts at 2 s while the picture starts at 0.5 s, as some cameras and
+    # editors produce.
     ClipSpec(
         "sound_starts_after_picture",
         "libx264",
@@ -450,7 +452,8 @@ def test_an_mp4_cut_off_before_its_index_raises_media_error(tmp_path: Path) -> N
 
 def test_an_mkv_cut_off_part_way_gives_the_frames_before_the_damage(tmp_path: Path) -> None:
     # Matroska has no index at the end, so the front half is still readable. Today the reader
-    # does not report that the file is short; see the pull request notes.
+    # does not report that the file is short, although a shortened file might hide rallies.
+    # If that changes on purpose (the tool starts flagging it), change this test too.
     spec = ClipSpec(
         "two_seconds_mkv",
         "mpeg4",
@@ -471,6 +474,8 @@ def test_an_mkv_cut_off_part_way_gives_the_frames_before_the_damage(tmp_path: Pa
 
 
 # Windows will not delete a file that is still open, so deleting it proves it was released.
+# Other systems allow deleting an open file, so there the unlink proves nothing; the
+# generator-state check below holds everywhere.
 def test_stopping_video_frames_early_closes_the_file(clip: tuple[ClipSpec, Path]) -> None:
     _, path = clip
     frames = video_frames(path)
@@ -479,6 +484,7 @@ def test_stopping_video_frames_early_closes_the_file(clip: tuple[ClipSpec, Path]
 
     frames.close()  # what "break" out of a for loop does to a generator
 
+    assert inspect.getgeneratorstate(frames) == inspect.GEN_CLOSED
     path.unlink()
 
 
@@ -490,4 +496,5 @@ def test_stopping_audio_blocks_early_closes_the_file(audio_clip: tuple[ClipSpec,
 
     blocks.close()
 
+    assert inspect.getgeneratorstate(blocks) == inspect.GEN_CLOSED
     path.unlink()

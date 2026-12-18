@@ -14,7 +14,7 @@ from av.stream import Disposition
 DEFAULT_SAMPLE_RATE = 48000
 AAC_BLOCK = 1024  # samples per audio block that the AAC encoder takes
 # PyAV names a channel arrangement, not just a count. These are the ones the tests use.
-LAYOUTS = {1: "mono", 2: "stereo", 4: "quad", 6: "5.1"}
+LAYOUTS = {1: "mono", 2: "stereo", 6: "5.1"}
 
 
 @dataclass(frozen=True)
@@ -27,9 +27,8 @@ class ClipSpec:
     fps: Fraction
     audio_channels: int = 0  # 0 means no audio track at all
     sample_rate: int = DEFAULT_SAMPLE_RATE  # audio samples per second; cameras differ
-    start: Fraction = Fraction(
-        0
-    )  # seconds the first frame (and the sound, see below) is shifted by
+    # Seconds the first frame is shifted by. The sound shifts too, unless audio_start is set.
+    start: Fraction = Fraction(0)
     audio_start: Fraction | None = None  # where the sound starts; None means same as `start`
     suffix: str = ".mp4"
     seconds: int = 1
