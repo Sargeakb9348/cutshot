@@ -218,13 +218,16 @@ def audio_blocks(path: str | Path, *, mono: bool = True) -> Iterator[AudioBlock]
         with av.open(str(path)) as container:
             audio = _main_audio_stream(container)
             if audio is None:
-                return  # a bare "return" in a generator just ends the sequence
+                return
             # Files store sound in different layouts (16-bit integers, floats, interleaved
             # or one row per channel). The resampler converts them all to one layout, and
             # because rate and channel layout are left alone, it changes nothing else.
             resampler = av.AudioResampler(format="fltp")
+            # Iterate through each 'chunk' of audio from the codec (all channels).
             # The final None asks the resampler to hand back anything it is still holding.
             for decoded in itertools.chain(container.decode(audio), [None]):
+                # PyAV calls these 'AudioFrames'. Referenced as 'blocks' or 'AudioBlocks'
+                # in the code.
                 for frame in resampler.resample(decoded):
                     time = _seconds(frame.pts, frame.time_base)
                     if time is None:
