@@ -4,6 +4,7 @@ Nothing here may assume a particular camera: every fact about a file is read fro
 Time is always an exact `Fraction` of seconds, never a float.
 """
 
+import itertools
 from collections.abc import Iterator
 from dataclasses import dataclass
 from fractions import Fraction
@@ -57,6 +58,17 @@ class VideoFrame:
     pixels: NDArray[np.uint8]
     """Height x width for grayscale, or height x width x 3 (red, green, blue) for color.
     Always 8-bit, even when the file is 10-bit. Read-only."""
+
+
+# eq=False for the same reason as VideoFrame: the samples are a numpy array.
+@dataclass(frozen=True, eq=False)
+class AudioBlock:
+    time: Fraction
+    """When the first sample is played, in exact seconds from the start of the file."""
+    samples: NDArray[np.float32]
+    """Loudness values, normally within -1 to 1 (lossy codecs can overshoot a little; we do not
+    clip). One-dimensional (one value per sample) when mixed down
+    to mono, otherwise channels x samples. Read-only."""
 
 
 def probe(path: str | Path) -> VideoInfo:
@@ -181,6 +193,52 @@ def video_frames(
                 pixels = picture.to_ndarray().astype(np.uint8, copy=False)  # gray/rgb24 are 8-bit
                 pixels.flags.writeable = False
                 yield VideoFrame(time=time, pixels=pixels)
+    except FileNotFoundError:
+        raise
+    except FFmpegError as error:
+        raise MediaError(f"Cannot read {path}: {error}") from error
+
+
+def audio_blocks(path: str | Path, *, mono: bool = True) -> Iterator[AudioBlock]:
+    """Yield the sound of the default audio track, one block per decoded chunk, in order.
+
+    A block is whatever size the file's codec produces (often 1024 samples), so sizes differ
+    between cameras. Cutting blocks into equal windows is left to the analysis code. Each
+    block's time comes from its own timestamp, never from counting samples. The sample rate
+    is the file's own (see `probe`); nothing is resampled.
+
+    `mono=True` averages all channels into one. `mono=False` keeps every channel.
+
+    A file with no audio track yields nothing. Like `video_frames`, this is a generator, so
+    a missing file raises FileNotFoundError only when you start looping.
+
+    Raises MediaError for an unreadable file or a block that has no timestamp.
+    """
+    try:
+        with av.open(str(path)) as container:
+            audio = _main_audio_stream(container)
+            if audio is None:
+                return
+            # Files store sound in different layouts (16-bit integers, floats, interleaved
+            # or one row per channel). The resampler converts them all to one layout, and
+            # because rate and channel layout are left alone, it changes nothing else.
+            resampler = av.AudioResampler(format="fltp")
+            # Iterate through each 'chunk' of audio from the codec (all channels).
+            # The final None asks the resampler to hand back anything it is still holding.
+            for decoded in itertools.chain(container.decode(audio), [None]):
+                # PyAV calls these 'AudioFrames'. Referenced as 'blocks' or 'AudioBlocks'
+                # in the code.
+                for frame in resampler.resample(decoded):
+                    time = _seconds(frame.pts, frame.time_base)
+                    if time is None:
+                        raise MediaError(f"A block of audio in {path} has no timestamp")
+                    # channels x samples. The resampler made them float32; astype only tells
+                    # the type checker so (copy=False means no real copy).
+                    samples = frame.to_ndarray().astype(np.float32, copy=False)
+                    if mono:
+                        samples = samples.mean(axis=0, dtype=np.float32)
+                    samples.flags.writeable = False
+                    yield AudioBlock(time=time, samples=samples)
     except FileNotFoundError:
         raise
     except FFmpegError as error:

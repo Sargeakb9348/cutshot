@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from cutshot.media import MediaError, probe, video_frames
+from cutshot.media import MediaError, audio_blocks, probe, video_frames
 from tests.clips import ClipSpec, encoder_available, make_clip
 
 # Each case is a camera that is not Kyle's, plus Kyle's own. Every test below runs once per case.
@@ -187,3 +187,66 @@ def test_video_frames_rejects_a_width_below_one(clip: tuple[ClipSpec, Path]) -> 
 
     with pytest.raises(ValueError, match="width"):
         list(video_frames(path, width=0))
+
+
+def test_audio_blocks_are_mono_float_and_cover_the_whole_track(clip: tuple[ClipSpec, Path]) -> None:
+    spec, path = clip
+
+    blocks = list(audio_blocks(path))
+
+    if spec.audio_channels == 0:
+        assert blocks == []
+        return
+    assert all(b.samples.ndim == 1 and b.samples.dtype == "float32" for b in blocks)
+    total = sum(len(b.samples) for b in blocks)
+    # AAC adds a little silence at the start and end, so only require it to be close.
+    assert abs(total - spec.seconds * 48000) < 4096
+    # Lossy codecs can overshoot full scale slightly; the samples are not clipped.
+    assert 0.5 < max(float(abs(b.samples).max()) for b in blocks) < 1.2
+
+
+def test_audio_block_times_follow_the_timestamps_and_line_up_end_to_end(
+    clip: tuple[ClipSpec, Path],
+) -> None:
+    spec, path = clip
+    if spec.audio_channels == 0:
+        pytest.skip("no audio in this clip")
+
+    blocks = list(audio_blocks(path))
+
+    assert abs(blocks[0].time - probe(path).audio.start) <= spec.time_tolerance  # type: ignore[union-attr]
+    for earlier, later in zip(blocks, blocks[1:], strict=False):
+        end = earlier.time + Fraction(len(earlier.samples), 48000)
+        assert abs(later.time - end) <= spec.time_tolerance
+
+
+def test_audio_blocks_keep_every_channel_when_mono_is_off(clip: tuple[ClipSpec, Path]) -> None:
+    spec, path = clip
+    if spec.audio_channels == 0:
+        pytest.skip("no audio in this clip")
+
+    block = next(audio_blocks(path, mono=False))
+
+    assert block.samples.shape[0] == spec.audio_channels
+    assert block.samples.ndim == 2
+
+
+def test_audio_block_samples_are_read_only(clip: tuple[ClipSpec, Path]) -> None:
+    spec, path = clip
+    if spec.audio_channels == 0:
+        pytest.skip("no audio in this clip")
+
+    block = next(audio_blocks(path))
+
+    with pytest.raises(ValueError, match="read-only"):
+        block.samples[0] = 1
+
+
+def test_audio_blocks_raises_for_missing_or_unreadable_files(tmp_path: Path) -> None:
+    notes = tmp_path / "notes.mp4"
+    notes.write_text("this is not a video")
+
+    with pytest.raises(FileNotFoundError):
+        list(audio_blocks(tmp_path / "nothing.mp4"))
+    with pytest.raises(MediaError):
+        list(audio_blocks(notes))
