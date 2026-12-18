@@ -1,10 +1,12 @@
 from collections.abc import Callable
 from fractions import Fraction
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 
-from cutshot.media import MediaError, audio_blocks, probe, video_frames
+from cutshot.media import MediaError, _main_video_stream, audio_blocks, probe, video_frames
 from tests.clips import ClipSpec, encoder_available, make_clip
 
 # Each case is a camera that is not Kyle's, plus Kyle's own. Every test below runs once per case.
@@ -145,6 +147,32 @@ def test_readers_raise_os_error_for_a_directory(tmp_path: Path) -> None:
     for read in _readers(str(tmp_path)):
         with pytest.raises(OSError):
             read()
+
+
+def _container_with_one_video_track(width: int, height: int) -> Any:
+    """A stand-in for an opened file whose only video track claims this size.
+
+    PyAV cannot write a file with a size of 0, so the broken header is faked. SimpleNamespace
+    is a bare object that holds whatever attributes you give it, like an anonymous class in
+    Java. `Any` tells pyright not to check it against the real container type.
+    """
+    track = SimpleNamespace(disposition=0, cctx=SimpleNamespace(width=width, height=height))
+    return SimpleNamespace(streams=SimpleNamespace(video=[track]))
+
+
+@pytest.mark.parametrize(("width", "height"), [(0, 240), (320, 0), (0, 0)])
+def test_a_video_track_with_a_size_of_zero_is_rejected(width: int, height: int) -> None:
+    container = _container_with_one_video_track(width, height)
+
+    with pytest.raises(MediaError, match="no picture size"):
+        _main_video_stream(cast(Any, container), "broken.mp4")
+
+
+def test_a_very_large_video_track_is_not_rejected() -> None:
+    # No upper limit on purpose: 16K and later cameras must still be readable.
+    container = _container_with_one_video_track(15360, 8640)
+
+    assert _main_video_stream(cast(Any, container), "huge.mp4") is container.streams.video[0]
 
 
 def test_probe_raises_media_error_for_a_file_that_is_not_video(tmp_path: Path) -> None:
