@@ -1,4 +1,5 @@
-from collections.abc import Callable
+import inspect
+from collections.abc import Callable, Generator
 from fractions import Fraction
 from pathlib import Path
 from types import SimpleNamespace
@@ -7,7 +8,14 @@ from typing import Any, cast
 import pytest
 
 from cutshot.media import MediaError, _main_video_stream, audio_blocks, probe, video_frames
-from tests.clips import ClipSpec, encoder_available, make_clip
+from tests.clips import (
+    ClipSpec,
+    encoder_available,
+    make_audio_only_file,
+    make_clip,
+    make_cover_art_clip,
+    make_two_audio_track_clip,
+)
 
 # Each case is a camera that is not Kyle's, plus Kyle's own. Every test below runs once per case.
 SPECS = [
@@ -39,6 +47,21 @@ SPECS = [
         thin_between=(Fraction(1), Fraction(2)),
     ),
     ClipSpec("portrait_180x320", "libx264", "yuv420p", Fraction(30), width=180, height=320),
+    ClipSpec("hevc_12bit", "libx265", "yuv420p12le", Fraction(30)),
+    ClipSpec("aac_5_1_surround", "libx264", "yuv420p", Fraction(30), audio_channels=6),
+    # Sound that starts at 2 s while the picture starts at 0.5 s, as some cameras and
+    # editors produce.
+    ClipSpec(
+        "sound_starts_after_picture",
+        "libx264",
+        "yuv420p",
+        Fraction(30),
+        audio_channels=2,
+        start=Fraction(1, 2),
+        audio_start=Fraction(2),
+        suffix=".mkv",
+        time_tolerance=Fraction(1, 1000),
+    ),
     ClipSpec(
         "stereo_44_1khz_audio",
         "libx264",
@@ -92,11 +115,11 @@ def test_probe_reads_video_facts_from_the_file(clip: tuple[ClipSpec, Path]) -> N
     info = probe(path)
 
     assert (info.width, info.height) == (spec.width, spec.height)
-    assert info.bit_depth == (10 if "10" in spec.pixel_format else 8)
+    assert info.bit_depth == spec.bit_depth
     assert info.nominal_fps == spec.fps
     assert info.start == spec.start
     assert info.duration is not None
-    assert abs(info.duration - (spec.seconds + spec.start)) < Fraction(1, 10)
+    assert abs(info.duration - spec.end()) < Fraction(1, 10)
 
 
 def test_probe_reads_audio_facts(audio_clip: tuple[ClipSpec, Path]) -> None:
@@ -117,16 +140,18 @@ def test_probe_reports_no_audio_when_the_file_has_none(
     assert probe(path).audio is None
 
 
-def test_probe_keeps_video_and_audio_start_separate(tmp_path: Path) -> None:
-    spec = next(s for s in SPECS if s.name == "starts_at_1_5s")
+@pytest.mark.parametrize("name", ["starts_at_1_5s", "sound_starts_after_picture"])
+def test_probe_keeps_video_and_audio_start_separate(name: str, tmp_path: Path) -> None:
+    spec = next(s for s in SPECS if s.name == name)
     path = tmp_path / "shifted.mkv"
     make_clip(spec, path)
 
     info = probe(path)
 
     assert info.audio is not None
+    assert info.start == spec.start
     # AAC can begin a little before the shift, so only require that it is close.
-    assert abs(info.audio.start - spec.start) < Fraction(1, 10)
+    assert abs(info.audio.start - spec.sound_start) < Fraction(1, 10)
 
 
 def test_probe_raises_file_not_found_for_a_missing_file(tmp_path: Path) -> None:
@@ -369,3 +394,107 @@ def test_audio_blocks_raises_for_missing_or_unreadable_files(tmp_path: Path) -> 
         list(audio_blocks(tmp_path / "nothing.mp4"))
     with pytest.raises(MediaError):
         list(audio_blocks(notes))
+
+
+def test_cover_art_track_is_not_taken_for_the_video(tmp_path: Path) -> None:
+    path = tmp_path / "with_cover.mp4"
+    make_cover_art_clip(path)
+
+    info = probe(path)
+    frames = list(video_frames(path))
+
+    assert (info.width, info.height) == (320, 240)  # the 64x48 cover is skipped
+    assert len(frames) == 25  # the cover's single frame is not among them
+    assert frames[0].pixels.shape[:2] == (240, 320)
+
+
+def test_the_track_marked_default_is_the_audio_that_is_used(tmp_path: Path) -> None:
+    path = tmp_path / "two_tracks.mkv"
+    make_two_audio_track_clip(path)  # first track: mono 48 kHz; the default one: stereo 44.1 kHz
+
+    audio = probe(path).audio
+    blocks = list(audio_blocks(path, mono=False))
+
+    assert audio is not None
+    assert (audio.channels, audio.sample_rate) == (2, 44100)
+    assert blocks[0].samples.shape[0] == 2  # the stereo track was read, not the mono one
+    total = sum(block.samples.shape[1] for block in blocks)
+    assert abs(total - 44100) < 4096  # one second at the default track's rate
+
+
+def test_a_file_with_sound_but_no_video_raises_media_error(tmp_path: Path) -> None:
+    path = tmp_path / "sound_only.wav"
+    make_audio_only_file(path)
+
+    with pytest.raises(MediaError, match="No video track"):
+        probe(path)
+    with pytest.raises(MediaError, match="No video track"):
+        list(video_frames(path))
+
+
+# mpeg4 and aac are built into FFmpeg, so this clip can always be written.
+TWO_SECOND_CLIP = ClipSpec(
+    "two_seconds", "mpeg4", "yuv420p", Fraction(25), audio_channels=2, seconds=2
+)
+
+
+def test_an_mp4_cut_off_before_its_index_raises_media_error(tmp_path: Path) -> None:
+    # An MP4 keeps its index at the end, so a file that stops early cannot be read at all.
+    whole = tmp_path / "whole.mp4"
+    make_clip(TWO_SECOND_CLIP, whole)
+    cut = tmp_path / "cut.mp4"
+    cut.write_bytes(whole.read_bytes()[: whole.stat().st_size // 2])
+
+    for read in _readers(str(cut)):
+        with pytest.raises(MediaError):
+            read()
+
+
+def test_an_mkv_cut_off_part_way_gives_the_frames_before_the_damage(tmp_path: Path) -> None:
+    # Matroska has no index at the end, so the front half is still readable. Today the reader
+    # does not report that the file is short, although a shortened file might hide rallies.
+    # If that changes on purpose (the tool starts flagging it), change this test too.
+    spec = ClipSpec(
+        "two_seconds_mkv",
+        "mpeg4",
+        "yuv420p",
+        Fraction(25),
+        seconds=2,
+        suffix=".mkv",
+        time_tolerance=Fraction(1, 1000),
+    )
+    whole = tmp_path / "whole.mkv"
+    make_clip(spec, whole)
+    cut = tmp_path / "cut.mkv"
+    cut.write_bytes(whole.read_bytes()[: whole.stat().st_size // 2])
+
+    frames = list(video_frames(cut))
+
+    assert 0 < len(frames) < len(spec.frame_numbers())
+
+
+# Windows will not delete a file that is still open, so deleting it proves it was released.
+# Other systems allow deleting an open file, so there the unlink proves nothing; the
+# generator-state check below holds everywhere.
+def test_stopping_video_frames_early_closes_the_file(clip: tuple[ClipSpec, Path]) -> None:
+    _, path = clip
+    frames = video_frames(path)
+    assert isinstance(frames, Generator)  # it is one; this tells pyright it has close()
+    next(frames)
+
+    frames.close()  # what "break" out of a for loop does to a generator
+
+    assert inspect.getgeneratorstate(frames) == inspect.GEN_CLOSED
+    path.unlink()
+
+
+def test_stopping_audio_blocks_early_closes_the_file(audio_clip: tuple[ClipSpec, Path]) -> None:
+    _, path = audio_clip
+    blocks = audio_blocks(path)
+    assert isinstance(blocks, Generator)
+    next(blocks)
+
+    blocks.close()
+
+    assert inspect.getgeneratorstate(blocks) == inspect.GEN_CLOSED
+    path.unlink()
