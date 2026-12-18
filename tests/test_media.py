@@ -96,6 +96,32 @@ def test_probe_raises_file_not_found_for_a_missing_file(tmp_path: Path) -> None:
         probe(tmp_path / "nothing.mp4")
 
 
+# FFmpeg treats strings like these as instructions (open a URL, join files), not file names.
+# Every reader must treat them as plain paths, so nothing is fetched or joined. Python
+# raises FileNotFoundError, or on Windows sometimes a plain OSError (its parent class) for
+# a name with ":" or "|" in it, so the test accepts OSError.
+FFMPEG_SPECIAL_NAMES = [
+    "http://127.0.0.1:9/clip.mp4",
+    "concat:a.mp4|b.mp4",
+    "pipe:0",
+    "file:clip.mp4",
+]
+
+
+@pytest.mark.parametrize("name", FFMPEG_SPECIAL_NAMES)
+def test_readers_treat_ffmpeg_special_names_as_plain_paths(
+    name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)  # so a relative name can only mean a file inside tmp_path
+
+    with pytest.raises(OSError):
+        probe(name)
+    with pytest.raises(OSError):
+        list(video_frames(name))
+    with pytest.raises(OSError):
+        list(audio_blocks(name))
+
+
 def test_probe_raises_media_error_for_a_file_that_is_not_video(tmp_path: Path) -> None:
     path = tmp_path / "notes.mp4"
     path.write_text("this is not a video")

@@ -6,6 +6,7 @@ Time is always an exact `Fraction` of seconds, never a float.
 
 import itertools
 from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
@@ -22,6 +23,30 @@ from numpy.typing import NDArray
 
 class MediaError(Exception):
     """A file could not be read as video (corrupt, not a video, or no usable video track)."""
+
+
+# @contextmanager turns a generator into something "with" can use. Code before the "yield"
+# runs on entering the block, code after it on leaving, like Java's try-with-resources.
+@contextmanager
+def _open(path: str | Path) -> Iterator[InputContainer]:
+    """Open a video file for reading, and close it when the "with" block ends.
+
+    Python opens the file and gives FFmpeg the open file, not the path. If FFmpeg got a
+    string it would treat "http://...", "concat:..." or "pipe:..." as instructions, not as
+    a file name, which would break the rule that cutshot runs locally. A path that is not
+    a real file raises OSError, whatever it looks like.
+
+    Raises FileNotFoundError if the file is missing (or OSError, its parent class, if the
+    operating system rejects the name, as Windows does for "http://..."), and MediaError
+    if FFmpeg cannot read it.
+    """
+    with open(path, "rb") as file:
+        try:
+            with av.open(file, mode="r") as container:  # "r" = reading, so an InputContainer
+                yield container
+        except FFmpegError as error:
+            # "from error" keeps the original as the cause, like Java's new X(msg, cause).
+            raise MediaError(f"Cannot read {path}: {error}") from error
 
 
 # @dataclass writes __init__, __eq__ and __repr__ for us. frozen=True makes instances
@@ -80,27 +105,20 @@ def probe(path: str | Path) -> VideoInfo:
     Raises FileNotFoundError if the file is missing, and MediaError if it cannot be read
     or has no video track.
     """
-    try:
-        # "with" closes the file when the block ends, like Java's try-with-resources.
-        with av.open(str(path)) as container:
-            video = _main_video_stream(container, path)
-            pixel_format = video.cctx.format
-            if pixel_format is None:
-                raise MediaError(f"Unknown pixel format in {path}")
-            return VideoInfo(
-                width=video.cctx.width,
-                height=video.cctx.height,
-                bit_depth=pixel_format.components[0].bits,
-                nominal_fps=_rate(video.guessed_rate),
-                start=_seconds(video.start_time, video.time_base) or Fraction(0),
-                duration=_duration(container, video),
-                audio=_audio_info(_main_audio_stream(container)),
-            )
-    except FileNotFoundError:
-        raise  # a missing file is not a corrupt file: let the standard exception through
-    except FFmpegError as error:
-        # "from error" keeps the original as the cause, like Java's new X(msg, cause).
-        raise MediaError(f"Cannot read {path}: {error}") from error
+    with _open(path) as container:
+        video = _main_video_stream(container, path)
+        pixel_format = video.cctx.format
+        if pixel_format is None:
+            raise MediaError(f"Unknown pixel format in {path}")
+        return VideoInfo(
+            width=video.cctx.width,
+            height=video.cctx.height,
+            bit_depth=pixel_format.components[0].bits,
+            nominal_fps=_rate(video.guessed_rate),
+            start=_seconds(video.start_time, video.time_base) or Fraction(0),
+            duration=_duration(container, video),
+            audio=_audio_info(_main_audio_stream(container)),
+        )
 
 
 def _main_video_stream(container: InputContainer, path: str | Path) -> av.VideoStream:
@@ -172,31 +190,26 @@ def video_frames(
     """
     if width is not None and width < 1:
         raise ValueError(f"width must be at least 1, got {width}")
-    try:
-        with av.open(str(path)) as container:
-            video = _main_video_stream(container, path)
-            video.cctx.thread_type = "AUTO"  # decode on several CPU cores
-            size = _scaled_size(video.cctx.width, video.cctx.height, width)
-            pixel_format = "rgb24" if color else "gray"
-            # "yield" hands out one frame and pauses here until the caller asks for the next,
-            # like a Java Iterator, so a whole video is never held in memory.
-            for frame in container.decode(video):
-                time = _seconds(frame.pts, frame.time_base)
-                if time is None:
-                    raise MediaError(f"A frame in {path} has no timestamp")
-                picture = frame.reformat(
-                    width=size[0],
-                    height=size[1],
-                    format=pixel_format,
-                    interpolation=Interpolation.AREA,  # averages pixels: less noise than skipping
-                )
-                pixels = picture.to_ndarray().astype(np.uint8, copy=False)  # gray/rgb24 are 8-bit
-                pixels.flags.writeable = False
-                yield VideoFrame(time=time, pixels=pixels)
-    except FileNotFoundError:
-        raise
-    except FFmpegError as error:
-        raise MediaError(f"Cannot read {path}: {error}") from error
+    with _open(path) as container:
+        video = _main_video_stream(container, path)
+        video.cctx.thread_type = "AUTO"  # decode on several CPU cores
+        size = _scaled_size(video.cctx.width, video.cctx.height, width)
+        pixel_format = "rgb24" if color else "gray"
+        # "yield" hands out one frame and pauses here until the caller asks for the next,
+        # like a Java Iterator, so a whole video is never held in memory.
+        for frame in container.decode(video):
+            time = _seconds(frame.pts, frame.time_base)
+            if time is None:
+                raise MediaError(f"A frame in {path} has no timestamp")
+            picture = frame.reformat(
+                width=size[0],
+                height=size[1],
+                format=pixel_format,
+                interpolation=Interpolation.AREA,  # averages pixels: less noise than skipping
+            )
+            pixels = picture.to_ndarray().astype(np.uint8, copy=False)  # gray/rgb24 are 8-bit
+            pixels.flags.writeable = False
+            yield VideoFrame(time=time, pixels=pixels)
 
 
 def audio_blocks(path: str | Path, *, mono: bool = True) -> Iterator[AudioBlock]:
@@ -214,35 +227,30 @@ def audio_blocks(path: str | Path, *, mono: bool = True) -> Iterator[AudioBlock]
 
     Raises MediaError for an unreadable file or a block that has no timestamp.
     """
-    try:
-        with av.open(str(path)) as container:
-            audio = _main_audio_stream(container)
-            if audio is None:
-                return
-            # Files store sound in different layouts (16-bit integers, floats, interleaved
-            # or one row per channel). The resampler converts them all to one layout, and
-            # because rate and channel layout are left alone, it changes nothing else.
-            resampler = av.AudioResampler(format="fltp")
-            # Iterate through each 'chunk' of audio from the codec (all channels).
-            # The final None asks the resampler to hand back anything it is still holding.
-            for decoded in itertools.chain(container.decode(audio), [None]):
-                # PyAV calls these 'AudioFrames'. Referenced as 'blocks' or 'AudioBlocks'
-                # in the code.
-                for frame in resampler.resample(decoded):
-                    time = _seconds(frame.pts, frame.time_base)
-                    if time is None:
-                        raise MediaError(f"A block of audio in {path} has no timestamp")
-                    # channels x samples. The resampler made them float32; astype only tells
-                    # the type checker so (copy=False means no real copy).
-                    samples = frame.to_ndarray().astype(np.float32, copy=False)
-                    if mono:
-                        samples = samples.mean(axis=0, dtype=np.float32)
-                    samples.flags.writeable = False
-                    yield AudioBlock(time=time, samples=samples)
-    except FileNotFoundError:
-        raise
-    except FFmpegError as error:
-        raise MediaError(f"Cannot read {path}: {error}") from error
+    with _open(path) as container:
+        audio = _main_audio_stream(container)
+        if audio is None:
+            return
+        # Files store sound in different layouts (16-bit integers, floats, interleaved
+        # or one row per channel). The resampler converts them all to one layout, and
+        # because rate and channel layout are left alone, it changes nothing else.
+        resampler = av.AudioResampler(format="fltp")
+        # Iterate through each 'chunk' of audio from the codec (all channels).
+        # The final None asks the resampler to hand back anything it is still holding.
+        for decoded in itertools.chain(container.decode(audio), [None]):
+            # PyAV calls these 'AudioFrames'. Referenced as 'blocks' or 'AudioBlocks'
+            # in the code.
+            for frame in resampler.resample(decoded):
+                time = _seconds(frame.pts, frame.time_base)
+                if time is None:
+                    raise MediaError(f"A block of audio in {path} has no timestamp")
+                # channels x samples. The resampler made them float32; astype only tells
+                # the type checker so (copy=False means no real copy).
+                samples = frame.to_ndarray().astype(np.float32, copy=False)
+                if mono:
+                    samples = samples.mean(axis=0, dtype=np.float32)
+                samples.flags.writeable = False
+                yield AudioBlock(time=time, samples=samples)
 
 
 def _scaled_size(source_width: int, source_height: int, width: int | None) -> tuple[int, int]:
