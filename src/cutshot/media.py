@@ -111,7 +111,8 @@ def probe(path: str | Path) -> VideoInfo:
     tracks, uses the one marked default, or else the first.
 
     Raises FileNotFoundError if the file is missing (or another OSError if it cannot be
-    opened, such as a directory), and MediaError if it cannot be read or has no video track.
+    opened, such as a directory), and MediaError if it cannot be read, has no video track,
+    or the video track claims a picture size of 0.
     """
     with _open(path) as container:
         video = _main_video_stream(container, path)
@@ -133,6 +134,10 @@ def _main_video_stream(container: InputContainer, path: str | Path) -> av.VideoS
     for stream in container.streams.video:
         # Some cameras and phones store a thumbnail as a one-frame "video track".
         if not stream.disposition & Disposition.attached_pic:
+            # A damaged header can report a size of 0, which no picture can have. There is
+            # deliberately no upper limit, so future high-resolution cameras still work.
+            if stream.cctx.width < 1 or stream.cctx.height < 1:
+                raise MediaError(f"Video track in {path} has no picture size")
             return stream
     raise MediaError(f"No video track in {path}")
 
@@ -195,7 +200,10 @@ def video_frames(
 
     Raises ValueError for a width below 1, OSError (FileNotFoundError for a missing file) if
     the file cannot be opened, and MediaError for an unreadable file, a file with no video
-    track, or a frame that has no timestamp.
+    track (or one whose size is 0), or a frame that has no timestamp.
+
+    With `width=None` every frame comes back at the file's own size, which is large for 4K
+    footage: pass `width` for analysis so each frame stays small.
     """
     if width is not None and width < 1:
         raise ValueError(f"width must be at least 1, got {width}")
