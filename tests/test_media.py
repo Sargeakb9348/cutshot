@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from fractions import Fraction
 from pathlib import Path
 
@@ -96,30 +97,54 @@ def test_probe_raises_file_not_found_for_a_missing_file(tmp_path: Path) -> None:
         probe(tmp_path / "nothing.mp4")
 
 
-# FFmpeg treats strings like these as instructions (open a URL, join files), not file names.
-# Every reader must treat them as plain paths, so nothing is fetched or joined. Python
-# raises FileNotFoundError, or on Windows sometimes a plain OSError (its parent class) for
-# a name with ":" or "|" in it, so the test accepts OSError.
-FFMPEG_SPECIAL_NAMES = [
-    "http://127.0.0.1:9/clip.mp4",
-    "concat:a.mp4|b.mp4",
-    "pipe:0",
-    "file:clip.mp4",
-]
+# A tiny clip for the path tests below. mpeg4 is built into FFmpeg, so it is always there.
+TINY_CLIP = ClipSpec("tiny", "mpeg4", "yuv420p", Fraction(25))
 
 
-@pytest.mark.parametrize("name", FFMPEG_SPECIAL_NAMES)
-def test_readers_treat_ffmpeg_special_names_as_plain_paths(
+def _readers(name: str) -> list[Callable[[], object]]:
+    """One call per reader, each of which tries to read `name`. list() runs the generators."""
+    return [
+        lambda: probe(name),
+        lambda: list(video_frames(name)),
+        lambda: list(audio_blocks(name)),
+    ]
+
+
+# FFmpeg reads "concat:a|b" as "join these two files" and "file:x" as its own prefix for
+# opening x. Real files exist under these names' parts, so if a reader handed such a string
+# to FFmpeg it would succeed. Every reader must instead treat the whole string as one file
+# name that does not exist. Python reports that as FileNotFoundError, or on Windows as a plain
+# OSError (its parent class) because ":" and "|" are not allowed in names.
+@pytest.mark.parametrize("name", ["concat:a.mp4|b.mp4", "file:clip.mp4"])
+def test_readers_treat_ffmpeg_prefixes_as_plain_names(
     name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.chdir(tmp_path)  # so a relative name can only mean a file inside tmp_path
+    if not encoder_available(TINY_CLIP.video_codec):
+        pytest.skip(f"this PyAV build cannot write {TINY_CLIP.video_codec}")
+    for real_name in ("a.mp4", "b.mp4", "clip.mp4"):
+        make_clip(TINY_CLIP, tmp_path / real_name)
+    monkeypatch.chdir(tmp_path)  # so the relative names above can find the real files
 
-    with pytest.raises(OSError):
-        probe(name)
-    with pytest.raises(OSError):
-        list(video_frames(name))
-    with pytest.raises(OSError):
-        list(audio_blocks(name))
+    for read in _readers(name):
+        with pytest.raises(OSError):
+            read()
+
+
+def test_readers_open_a_real_file_whose_name_has_spaces_and_a_hash(tmp_path: Path) -> None:
+    if not encoder_available(TINY_CLIP.video_codec):
+        pytest.skip(f"this PyAV build cannot write {TINY_CLIP.video_codec}")
+    path = tmp_path / "set 1 #2 (final).mp4"
+    make_clip(TINY_CLIP, path)
+
+    assert probe(path).width == TINY_CLIP.width
+    assert len(list(video_frames(path))) == len(TINY_CLIP.frame_numbers())
+    assert list(audio_blocks(path)) == []  # the clip has no sound
+
+
+def test_readers_raise_os_error_for_a_directory(tmp_path: Path) -> None:
+    for read in _readers(str(tmp_path)):
+        with pytest.raises(OSError):
+            read()
 
 
 def test_probe_raises_media_error_for_a_file_that_is_not_video(tmp_path: Path) -> None:

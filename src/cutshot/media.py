@@ -36,14 +36,22 @@ def _open(path: str | Path) -> Iterator[InputContainer]:
     a file name, which would break the rule that cutshot runs locally. A path that is not
     a real file raises OSError, whatever it looks like.
 
-    Raises FileNotFoundError if the file is missing (or OSError, its parent class, if the
-    operating system rejects the name, as Windows does for "http://..."), and MediaError
-    if FFmpeg cannot read it.
+    Raises FileNotFoundError if the file is missing, or another OSError (its parent class)
+    if the operating system will not open it: Windows rejects names such as "http://...",
+    and a directory gives PermissionError on Windows and IsADirectoryError on Linux.
+    Raises MediaError if FFmpeg cannot read the file.
+
+    Because the "with open" sits around the "yield", the file also closes when a generator
+    that uses this helper is closed or discarded before it finishes.
     """
     with open(path, "rb") as file:
         try:
             with av.open(file, mode="r") as container:  # "r" = reading, so an InputContainer
                 yield container
+        except FileNotFoundError:
+            # PyAV's own FileNotFoundError is also an FFmpegError. Let it through unchanged,
+            # as before, instead of turning it into a MediaError below.
+            raise
         except FFmpegError as error:
             # "from error" keeps the original as the cause, like Java's new X(msg, cause).
             raise MediaError(f"Cannot read {path}: {error}") from error
@@ -102,8 +110,8 @@ def probe(path: str | Path) -> VideoInfo:
     Uses the first video track that is not embedded cover art. If a file has several audio
     tracks, uses the one marked default, or else the first.
 
-    Raises FileNotFoundError if the file is missing, and MediaError if it cannot be read
-    or has no video track.
+    Raises FileNotFoundError if the file is missing (or another OSError if it cannot be
+    opened, such as a directory), and MediaError if it cannot be read or has no video track.
     """
     with _open(path) as container:
         video = _main_video_stream(container, path)
@@ -185,8 +193,9 @@ def video_frames(
     file raises FileNotFoundError at the first step, not at the call. The file is closed when
     the loop finishes or the generator is discarded.
 
-    Raises ValueError for a width below 1, and MediaError for an unreadable file, a file
-    with no video track, or a frame that has no timestamp.
+    Raises ValueError for a width below 1, OSError (FileNotFoundError for a missing file) if
+    the file cannot be opened, and MediaError for an unreadable file, a file with no video
+    track, or a frame that has no timestamp.
     """
     if width is not None and width < 1:
         raise ValueError(f"width must be at least 1, got {width}")
@@ -225,7 +234,8 @@ def audio_blocks(path: str | Path, *, mono: bool = True) -> Iterator[AudioBlock]
     A file with no audio track yields nothing. Like `video_frames`, this is a generator, so
     a missing file raises FileNotFoundError only when you start looping.
 
-    Raises MediaError for an unreadable file or a block that has no timestamp.
+    Raises OSError (FileNotFoundError for a missing file) if the file cannot be opened, and
+    MediaError for an unreadable file or a block that has no timestamp.
     """
     with _open(path) as container:
         audio = _main_audio_stream(container)
