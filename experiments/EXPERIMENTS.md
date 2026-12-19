@@ -472,13 +472,13 @@ smoothing). 50 % is a coin flip.
 - Cells of a 32 x 18 grid with at least 5 % moving pixels are active. Touching cells form a blob.
 - A blob at least half the picture tall is near the lens. The rest is far motion.
 - On-court motion is far motion inside the court area. That area was set in two ways: a box placed
-  by eye, and an area **found by the tool**: the busy area nearest the middle of the picture,
+  by eye (with the motion map visible), and an area **found by the tool**: the busy area nearest the middle of the picture,
   worked out again after each camera move.
 
 The near-lens limit was first 0.25 of the picture height. Before any scoring, a heat map showed
 that our own players were being called "near", because a group of them plus their floor
-reflections is that tall. Far blobs are mostly 1 to 6 cells tall and the confirmed near serves 10 to
-17, so the limit became half the picture (9 cells).
+reflections is that tall. Most blobs are 1 to 6 cells tall and the confirmed near serves 10 to 17,
+so the limit became half the picture (9 cells).
 
 **Result on generated clips** (`on_court_clip_test.py`). The near person and the far players were
 sorted correctly, a still clip gave zero motion, and 30 and 60 fps gave the same numbers.
@@ -512,7 +512,11 @@ tripod fell and 82 % after.
   the neighboring court. It assumes people point the camera at their own game.
 - The clearest pattern is the **start**: players go still, then motion jumps at the serve. Motion at
   least doubled, from the low of the 4 s before to the high of the 4 s after, at 33 of the 36 starts
-  that could be checked. It shows for far serves as well as near ones. Two exceptions (5:17, 10:36)
+  that could be checked (92 %), but at only 12 % of the 579 other seconds more than 4 s from a
+  start. It is not caused by the near/far split: with all motion in the box the rates are 89 % and
+  7 %. Over the file there are 46 separate jumps, and 35 have a marked start within 2 s. The
+  doubling rule was chosen after seeing the plot, so it is exploratory. It shows for far serves
+  as well as near ones. Two exceptions (5:17, 10:36)
   just miss. The third, 11:59, shows no jump at its marked time, and the motion rises about 5 s
   later, so the label needs a look.
 - The **end** is harder. Most rallies are followed by a second bump as players celebrate, walk and
@@ -521,7 +525,10 @@ tripod fell and 82 % after.
 - Splitting off near-lens motion helps only a little (2 to 3 points). Looking at the court and at a
   larger picture did most of the work. 320 px was as good as 640 px.
 
-**Limits.** One file, one gym. The box was placed by eye on this file. 85 % is a ranking score, not
+**Limits.** One file, one gym. The near/far split is not clean: a server's blob can merge with the
+court behind them, and 12 % of active court-box cells end up labelled near. Two far serves (5:53,
+13:47) had blobs 10 and 14 cells tall. The result does not depend on it, since all motion in the box
+also passes. The box was placed by eye on this file. 85 % is a ranking score, not
 a detector result: it says nothing yet about rallies missed or dead time removed.
 
 **What came next.** Kyle checks the court overlay, and two stretches that look like rallies but are

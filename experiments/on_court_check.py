@@ -41,7 +41,8 @@ from sampled_frames import CACHE, load_samples  # noqa: E402
 
 PASS_MARK = 0.80
 SMOOTH_SECONDS = (1, 3, 5)  # 3 is the one the pass mark applies to
-# Placed by eye on this file's frames at 2:38 and 14:10, not from the labels. The tripod fell at
+# Placed by eye on this file's frames at 2:38 and 14:10 (the second with the motion map drawn
+# over it), not from the labels. The tripod fell at
 # 12:25 and was put back pointing slightly higher, so the court sits lower afterwards.
 COURT_BEFORE_FALL = Box(0.34, 0.42, 0.70, 0.66)
 COURT_AFTER_FALL = Box(0.34, 0.465, 0.70, 0.705)
