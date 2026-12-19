@@ -32,8 +32,8 @@ def motion_series(path: Path) -> tuple[list[Fraction], list[float]]:
     previous: NDArray[np.int16] | None = None
     for frame in video_frames(path, width=ANALYSIS_WIDTH):
         # Pixels are uint8 (0-255). Subtracting two of them would wrap around (3 - 5 = 254),
-        # like unsigned math in C, so widen to int16 first. Java has no unsigned byte, so you
-        # would have hit the same problem there with `& 0xFF`.
+        # like unsigned math in C, so widen to int16 first. (Java's byte is signed, so there
+        # you widen with `& 0xFF`; same idea, opposite starting problem.)
         current = frame.pixels.astype(np.int16)
         if previous is not None:
             # No loop over pixels: numpy applies abs/subtract/mean to the whole array at once
@@ -53,20 +53,30 @@ def smooth(values: list[float], times: list[Fraction], seconds: float) -> NDArra
     if len(times) < 2:
         return np.array(values, dtype=np.float64)
     spacing = float(np.median(np.diff([float(t) for t in times])))
-    size = max(1, round(seconds / spacing))
-    kernel = np.ones(size) / size
-    return np.convolve(values, kernel, mode="same")
+    # Never wider than the data: np.convolve(mode="same") returns the longer of its two inputs.
+    size = min(len(values), max(1, round(seconds / spacing)))
+    kernel = np.ones(size)
+    # Dividing by the sum of the same kernel run over all-ones input averages only the samples
+    # that exist, so the first and last half-window do not sag toward 0 (a false "lull").
+    total = np.convolve(values, kernel, mode="same")
+    count = np.convolve(np.ones(len(values)), kernel, mode="same")
+    return total / count
 
 
 def audio_loudness(path: Path, window: float = 0.5) -> tuple[list[float], list[float]]:
-    """RMS loudness per `window` seconds, with the time each window starts."""
+    """RMS loudness of each run of at least `window` seconds, with the time each run starts.
+
+    Rough, for a plot only: a run is closed by counting samples (so it can be up to one block
+    longer than `window`, and a timestamp gap would stretch it), only its start uses the block
+    timestamp, and a trailing partial run is dropped. Real analysis must window by timestamp.
+    """
     audio = probe(path).audio
     if audio is None:
         return [], []
     per_window = int(audio.sample_rate * window)
     starts: list[float] = []
     loudness: list[float] = []
-    pending: list[np.ndarray] = []
+    pending: list[NDArray[np.float32]] = []
     pending_count = 0
     window_start: float | None = None
     for block in audio_blocks(path):
@@ -108,6 +118,8 @@ def main() -> None:
             loud_axis = axis.twinx()  # second y-axis sharing the same time axis
             loud_axis.plot([s / 60 for s in starts], loudness, color="tab:orange", linewidth=0.7)
             loud_axis.set_ylabel("audio loudness (RMS)")
+            # A legend only lists its own axis, so add an empty, labelled stand-in line.
+            axis.plot([], [], color="tab:orange", label="audio loudness")
     axis.legend(loc="upper right")
     out = args.out or Path(f"{args.video.stem}.motion.png")
     figure.tight_layout()
