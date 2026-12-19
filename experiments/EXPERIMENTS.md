@@ -371,6 +371,89 @@ that would settle the 3 and 6 px question.
 
 ---
 
+## 07. Does whole-frame motion line up with the hand-marked rallies?
+
+*Type: exploratory, real footage, checked against hand-marked rallies.*
+
+**Hypothesis.** The motion signal from 02 (share of pixels changed) rises during a rally and
+falls in dead time, so the marked rallies should line up with the motion bursts.
+
+**Method.** Kyle marked 37 rallies by hand in `labels/DJI_20261129130943_0056_D.csv` (times to
+the whole second, counted from the start of the file). `label_check.py` builds a per-second 0/1 "rally in progress" marker from
+them and correlates it with (a) whole-frame motion, (b) the motion in each cell of an 8 x 6
+grid, and (c) audio loudness. Seconds near a camera move (the fall around 745 to 767 s and the
+file's start and end) are left out, because every cell changes at once there. I also tried
+shifting the labels by up to 60 s in either direction, in case the clocks disagreed.
+
+**Result.** The expectation was wrong on this file.
+
+![Marked rallies over the whole-frame motion line](images/07a-labels-over-motion.png)
+
+| Signal | Correlation with "rally in progress" |
+|---|---|
+| Whole-frame motion | -0.06 (none; slightly negative) |
+| Audio loudness | +0.26 |
+| Best single region of the picture (middle band) | +0.17 |
+| Foreground regions (bottom, right) | down to -0.15 |
+
+- The motion bursts are mostly **not** inside the marked rallies. They sit in the gaps, a few
+  seconds before the next rally, and motion is low during the rallies themselves. Averaged
+  around every marked start, motion peaks at the start and falls after it.
+- No time offset between the labels and the video makes whole-frame motion match: the best
+  positive correlation at any shift was 0.06, and the strongest relationship was a negative one
+  at a shift of +5 s.
+
+The frames show why:
+
+![Frames inside and outside marked rallies](images/07b-frames-in-and-out-of-rallies.png)
+
+This is a big gym with several games at once. The game being filmed is small and far from the
+camera, while whoever is close to the lens changes most of the picture: the large figure at the
+right edge at 2:02, the person striding past at 2:23.
+
+**Correction (2026-12-19).** This entry first called that near-lens motion "people walking past".
+Kyle checked the video: much of it is **our own server**, about to serve, because the camera
+stands right behind our baseline. Confirmed at 1:51, 2:08, 2:30, 3:08, 3:35, 3:53, 6:06, 8:21,
+9:56 and 10:51. When the other team serves (4:12, 4:28, 5:00, 5:36, 5:53, 13:47) nothing moves
+near the lens. That explains why the bursts sit just before the rallies.
+
+![Correlation of each region with a rally in progress](images/07c-region-correlation.png)
+
+The map shows a weak positive band in the middle of the picture (rows 3 and 4, columns 4 to 6),
+which is where the distant game is, and negative values in the foreground.
+
+**What it taught us.**
+
+- Whole-frame motion is not the rally signal on this kind of footage. It is dominated by
+  whatever is nearest the lens.
+- That does **not** contradict CLAUDE.md, which says *on-court* motion is the primary signal.
+  On-court motion has not been tested properly yet: here it was only seen through coarse cells
+  at 160 px wide, where the far players are a few pixels tall.
+- Near-lens motion is a useful clue that a rally is about to start, but only for our own serves
+  and only with the camera behind our baseline. It can add confidence, never be required.
+- The experiments 01 to 06 conclusions about camera moves still stand. What fails is the use of
+  the motion line for rallies.
+- Region matters. A rally lives in a small part of the picture, and which part changes with the
+  camera position and the gym. The tool cannot assume where it is (principle 5), so it would
+  have to find it from the footage.
+- Audio is the strongest single signal here, at +0.26. That is still weak, and CLAUDE.md warns
+  that other courts at a tournament make sound unreliable.
+- Limits: one file, labels to the nearest second, correlations at 1 s resolution, and the
+  middle band was found by looking at the labels, so +0.17 is optimistic.
+
+**What came next.** Look at the court itself: a larger picture so far players are visible, with
+near-lens motion measured separately. First, one shared scorer (`rally_score.py`), so that every
+detector is graded the same way. It also shows that padding limits the score. Even a perfect
+detector can only remove this much of the dead time in this file:
+
+| Kept before / after each rally | Most dead time removable |
+|---|---|
+| 2 s / 0 s | 89 % |
+| 2 s / 2 s | 78 % |
+| 2 s / 4 s | 67 % |
+
+---
+
 ## Decisions so far
 
 Lightweight decision record. Status is "provisional" until tested on more than one file.
@@ -427,3 +510,13 @@ Lightweight decision record. Status is "provisional" until tested on more than o
    classification: it is a view change of long duration. Consequence: the experiments still
    use four labels (moved, returned, blip, unknown). "Blip" should fold into these two once the
    view check decides (see 05), and "unknown" stays a flag for review.
+
+9. **Whole-frame motion is not the rally signal; on-court motion is still the candidate.** (From
+   07.) Status: found on one file. Whole-frame motion showed no relationship with the marked
+   rallies because whoever is near the lens dominates it, often our own server. Consequence:
+   measure on-court and near-lens motion separately. The camera-move detection of decision 6 is
+   unaffected.
+
+10. **No trained models until simple rules are ruled out.** (Kyle, 2026-12-19.) Status: decided.
+    Reason: CLAUDE.md principle 3, simple methods first. Consequence: detectors are readable
+    rules with named settings, and the hand-marked rallies are used only for scoring.
