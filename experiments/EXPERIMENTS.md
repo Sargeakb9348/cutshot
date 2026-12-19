@@ -517,8 +517,7 @@ tripod fell and 82 % after.
   7 %. Over the file there are 46 separate jumps, and 35 have a marked start within 2 s. The
   doubling rule was chosen after seeing the plot, so it is exploratory. It shows for far serves
   as well as near ones. Two exceptions (5:17, 10:36)
-  just miss. The third, 11:59, shows no jump at its marked time, and the motion rises about 5 s
-  later, so the label needs a look.
+  just miss. The third, 11:59, shows no jump at its marked time (see Kyle's review).
 - The **end** is harder. Most rallies are followed by a second bump as players celebrate, walk and
   send the ball back, sometimes as strong as play (4:00, 5:10, 9:48, 11:27). High motion alone is
   therefore not enough to call something a rally.
@@ -531,9 +530,22 @@ court behind them, and 12 % of active court-box cells end up labelled near. Two 
 also passes. The box was placed by eye on this file. 85 % is a ranking score, not
 a detector result: it says nothing yet about rallies missed or dead time removed.
 
-**What came next.** Kyle checks the court overlay, and two stretches that look like rallies but are
-not marked (1:22 and 1:38). Then experiment 09: the still-then-jump pattern as the start of a
-rally, and what separates the end of play from the bump after it.
+**Kyle's review (2026-12-19).**
+
+- The found court is right in all three pictures. At 14:23 our own server stands outside it, so
+  serves from our side start outside the court area.
+- 11:59 is marked correctly. The other team serves and we miss the receive, so the point is over
+  almost at once. The later motion is our team grouping up and the line judge fetching the ball.
+  **A point can have no motion jump at all.**
+- 1:22 is a team huddle with the line judge crossing the camera, and 1:38 is the huddle breaking up.
+  Neither is a rally, though both look like one.
+- 4:00 and 11:27 are the team grouping up after a point and walking back into position. The marked
+  ends are right, so strong motion after a rally is normal here.
+
+**What came next.** Experiment 09: the still-then-jump pattern as the start of a rally, and what
+separates the end of play from the grouping-up after it. It must also handle quick points like
+11:59. The jump alone would lose that one, so a missing jump cannot be proof of dead time
+(principle 1). The stillness before the serve, or sound, may still mark it.
 
 ---
 
