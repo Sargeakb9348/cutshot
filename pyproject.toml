@@ -27,6 +27,7 @@ dev = [
     "ruff>=0.17.7",
 ]
 experiments = [
+    "matplotlib>=3.11.2",
     "otio-cmx3600-adapter>=1.0.0",
     "otio-fcp-adapter>=1.0.0",
     "otio-fcpx-xml-adapter>=1.0.0",
